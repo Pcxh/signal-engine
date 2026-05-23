@@ -98,10 +98,11 @@ def run_backtest(strategy_func, symbol, **params):
 def main():
     from strategies.trend_following import generate_signals as trend_sig
     from strategies.mean_reversion import generate_signals as mean_rev_sig
+    from strategies.momentum import generate_signals as momentum_sig
 
     results = {}
     for sym in ["510300.SS", "510050.SS", "159915.SZ", "512880.SS"]:
-        for name, func in [("trend", trend_sig), ("meanrev", mean_rev_sig)]:
+        for name, func in [("trend", trend_sig), ("meanrev", mean_rev_sig), ("momentum", momentum_sig)]:
             key = f"{name}_{sym}"
             print(f"Backtesting {key}...")
             results[key] = run_backtest(func, sym)

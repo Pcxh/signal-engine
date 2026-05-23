@@ -4,7 +4,22 @@ from datetime import datetime
 from config import SIGNALS_DIR, DATA_DIR, ETF_POOL, A_SHARE_POOL
 from strategies.trend_following import generate_signals as trend_sig
 from strategies.mean_reversion import generate_signals as mean_rev_sig
+from strategies.momentum import generate_signals as mom_sig
 from risk_control import apply_risk_control
+
+def get_dynamic_confidence(symbol, strategy_name):
+    """Calculate confidence based on historical backtest Sharpe ratio."""
+    bt_files = sorted(SIGNALS_DIR.glob("backtest_*.json"), reverse=True)
+    if not bt_files:
+        return 0.5
+    bt = json.loads(bt_files[0].read_text(encoding="utf-8"))
+    key = f"{strategy_name}_{symbol}"
+    if key in bt:
+        sharpe = bt[key].get("sharpe_ratio", 0)
+        win_rate = bt[key].get("win_rate_pct", 50) / 100
+        confidence = 0.3 + (sharpe / 5) * 0.4 + (win_rate - 0.5) * 0.6
+        return round(max(0.1, min(0.95, confidence)), 2)
+    return 0.5
 
 def generate_daily_signals():
     data_files = sorted(DATA_DIR.glob("market_*.parquet"))
@@ -38,14 +53,14 @@ def generate_daily_signals():
             signal["signals"].append({
                 "strategy": "trend_following",
                 "action": "BUY",
-                "confidence": 0.7,
+                "confidence": get_dynamic_confidence(symbol, "trend"),
                 "reason": "快线上穿慢线"
             })
         elif last_trend['sell_signal']:
             signal["signals"].append({
                 "strategy": "trend_following",
                 "action": "SELL",
-                "confidence": 0.7,
+                "confidence": get_dynamic_confidence(symbol, "trend"),
                 "reason": "快线下穿慢线"
             })
 
@@ -53,15 +68,32 @@ def generate_daily_signals():
             signal["signals"].append({
                 "strategy": "mean_reversion",
                 "action": "BUY",
-                "confidence": 0.6,
+                "confidence": get_dynamic_confidence(symbol, "meanrev"),
                 "reason": "触及布林下轨"
             })
         elif last_mr['sell_signal']:
             signal["signals"].append({
                 "strategy": "mean_reversion",
                 "action": "SELL",
-                "confidence": 0.6,
+                "confidence": get_dynamic_confidence(symbol, "meanrev"),
                 "reason": "触及布林上轨"
+            })
+
+        momentum_result = mom_sig(df)
+        last_mom = momentum_result.iloc[-1]
+        if last_mom['buy_signal']:
+            signal["signals"].append({
+                "strategy": "momentum",
+                "action": "BUY",
+                "confidence": get_dynamic_confidence(symbol, "momentum"),
+                "reason": "动量加速上行"
+            })
+        elif last_mom['sell_signal']:
+            signal["signals"].append({
+                "strategy": "momentum",
+                "action": "SELL",
+                "confidence": get_dynamic_confidence(symbol, "momentum"),
+                "reason": "动量转负"
             })
 
         if signal["signals"]:
