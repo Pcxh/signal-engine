@@ -4,6 +4,7 @@ from datetime import datetime
 from config import SIGNALS_DIR, DATA_DIR, ETF_POOL, A_SHARE_POOL
 from strategies.trend_following import generate_signals as trend_sig
 from strategies.mean_reversion import generate_signals as mean_rev_sig
+from risk_control import apply_risk_control
 
 def generate_daily_signals():
     data_files = sorted(DATA_DIR.glob("market_*.parquet"))
@@ -66,10 +67,12 @@ def generate_daily_signals():
         if signal["signals"]:
             all_signals.append(signal)
 
+    filtered = apply_risk_control(all_signals)
+
     out = SIGNALS_DIR / f"signals_{datetime.now().strftime('%Y%m%d')}.json"
-    out.write_text(json.dumps(all_signals, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Generated {len(all_signals)} signal groups -> {out}")
-    return all_signals
+    out.write_text(json.dumps(filtered, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Generated {len(all_signals)} signal groups, {len(filtered)} after risk filter -> {out}")
+    return filtered
 
 def format_signal_message(signals):
     if not signals:

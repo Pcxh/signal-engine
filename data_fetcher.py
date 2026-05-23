@@ -11,13 +11,44 @@ def fetch_with_retry(sym, retries=3, delay=5):
             ticker = yf.Ticker(sym)
             df = ticker.history(period="1y")
             if not df.empty:
-                print(f"  {sym}: {len(df)} rows")
+                print(f"  yfinance {sym}: {len(df)} rows")
                 return df
         except Exception as e:
-            print(f"  {sym}: attempt {attempt+1} failed - {e}")
+            print(f"  yfinance {sym}: attempt {attempt+1} failed - {e}")
         if attempt < retries - 1:
             time.sleep(delay)
     return None
+
+def fetch_with_akshare(symbols):
+    """Fallback: try akshare for A-share data."""
+    try:
+        import akshare as ak
+    except ImportError:
+        print("akshare not installed. Install with: pip install akshare")
+        return {}
+
+    dfs = {}
+    for sym in symbols:
+        try:
+            # Map Yahoo symbol to akshare symbol
+            code = sym.replace(".SS", "").replace(".SZ", "")
+            if sym.endswith(".SS"):
+                code = code + ".SH"
+            elif sym.endswith(".SZ"):
+                code = code + ".SZ"
+
+            df = ak.stock_zh_a_hist(symbol=code, period="daily", adjust="qfq")
+            if df is not None and not df.empty:
+                df = df.rename(columns={"日期": "Date", "开盘": "Open", "收盘": "Close",
+                                        "最高": "High", "最低": "Low", "成交量": "Volume"})
+                df["Date"] = pd.to_datetime(df["Date"])
+                df = df.set_index("Date")
+                df = df[["Open", "High", "Low", "Close", "Volume"]]
+                dfs[sym] = df
+                print(f"  akshare {sym}: {len(df)} rows")
+        except Exception as e:
+            print(f"  akshare {sym}: FAILED - {e}")
+    return dfs
 
 def generate_synthetic_data(sym, days=252):
     """Generate synthetic OHLCV data for testing when API is unavailable"""
@@ -34,18 +65,35 @@ def generate_synthetic_data(sym, days=252):
         "Close": prices,
         "Volume": np.random.randint(1000000, 50000000, days),
     }, index=dates)
-    print(f"  {sym}: {len(df)} rows (synthetic)")
+    df["source"] = "synthetic"
+    print(f"  synthetic {sym}: {len(df)} rows")
     return df
 
 def fetch_daily(symbols, use_synthetic_fallback=True):
     dfs = {}
+    # Tier 1: yfinance
+    remaining = []
     for sym in symbols:
         df = fetch_with_retry(sym)
-        if df is None and use_synthetic_fallback:
-            df = generate_synthetic_data(sym)
         if df is not None:
             dfs[sym] = df
+        else:
+            remaining.append(sym)
         time.sleep(1)
+
+    # Tier 2: akshare fallback
+    if remaining:
+        print(f"  Trying akshare for {len(remaining)} symbols...")
+        ak_dfs = fetch_with_akshare(remaining)
+        for sym, df in ak_dfs.items():
+            dfs[sym] = df
+            remaining.remove(sym)
+
+    # Tier 3: synthetic
+    if remaining and use_synthetic_fallback:
+        for sym in remaining:
+            dfs[sym] = generate_synthetic_data(sym)
+
     return dfs
 
 def save_data(dfs):
