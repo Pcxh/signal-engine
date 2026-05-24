@@ -1,5 +1,5 @@
 """Quant signal subscription service - FastAPI with tiered access."""
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException, Header, Query
 from fastapi.responses import HTMLResponse
 from pathlib import Path
 import json
@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 app = FastAPI(title="量化信号订阅")
 
 SIGNALS_DIR = Path(r"E:\workspace\signals")
+DATA_DIR = Path(r"E:\workspace\signal-engine\data")
 API_KEY = os.environ.get("SIGNAL_API_KEY", "")
 
 def verify_api_key(x_api_key: str = Header(None)):
@@ -63,6 +64,42 @@ def paper_trackrecord():
         "open_positions": list(data.get("positions", {}).keys()),
     }
 
+@app.get("/api/signals/realtime")
+def latest_signals_realtime():
+    """New endpoint: read from JSONL signal files (event-driven pipeline output)."""
+    today = datetime.now().strftime("%Y%m%d")
+    signals_dir = DATA_DIR / "signals"
+    jsonl = signals_dir / f"{today}.jsonl"
+    if not jsonl.exists():
+        return {"signals": [], "date": today, "note": "No signals yet today"}
+    entries = []
+    with open(jsonl, "r", encoding="utf-8") as f:
+        for line in f:
+            try:
+                entries.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return {"signals": entries[-20:], "date": today, "count": len(entries)}
+
+@app.get("/api/signals/intraday")
+def intraday_signals(time_window: str = Query(None)):
+    """Filter today's JSONL signals by time_window (auction/opening/closing)."""
+    today = datetime.now().strftime("%Y%m%d")
+    signals_dir = DATA_DIR / "signals"
+    jsonl = signals_dir / f"{today}.jsonl"
+    if not jsonl.exists():
+        return {"signals": [], "date": today}
+    entries = []
+    with open(jsonl, "r", encoding="utf-8") as f:
+        for line in f:
+            try:
+                e = json.loads(line)
+                if time_window is None or e.get("time_window") == time_window:
+                    entries.append(e)
+            except json.JSONDecodeError:
+                continue
+    return {"signals": entries, "date": today, "time_window": time_window}
+
 @app.get("/", response_class=HTMLResponse)
 def dashboard():
     return """<html>
@@ -74,11 +111,13 @@ a { color: #93c5fd; }
 </style></head>
 <body>
 <h1>量化信号订阅服务</h1>
-<p>每日AI量化信号，基于趋势跟踪+均值回归双策略</p>
+<p>事件驱动多因子实时信号系统 | QMT数据源 | 4类因子热插拔</p>
 <p>免费用户延迟3天 | 付费用户实时获取</p>
 <ul>
 <li><a href="/api/signals/latest">免费信号（延迟3天）</a></li>
 <li><a href="/api/signals/live">实时信号（需API Key）</a></li>
+<li><a href="/api/signals/realtime">今日实时信号（新管线）</a></li>
+<li><a href="/api/signals/intraday">日内分时段信号（新管线）</a></li>
 <li><a href="/api/performance">回测绩效</a></li>
 <li><a href="/api/paper_trackrecord">纸面交易记录</a></li>
 </ul>
